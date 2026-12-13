@@ -1,0 +1,6 @@
+<form method="post" action="/config?plugin={{ plugin }}" id="sync">
+  <p>Checks <a href="https://github.com/{{ placeholder.REPO }}">{{ placeholder.REPO }}</a> every {{ placeholder.POLL // 60 }} minutes and installs new or changed plugins. Keep it switched on: it doesn't appear in the slideshow.</p>
+  <p><small>{{ placeholder.status() }}</small></p>
+  <input type="hidden" name="check" value="1">
+  <button type="submit">Check now</button>
+</form>

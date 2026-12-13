@@ -1,0 +1,7 @@
+{
+  "name": "Repo Sync",
+  "description": "Installs plugins from aquilliam/artmatrix-plugins",
+  "author": "aquilliam",
+  "category": "Information",
+  "requires_internet": false
+}
