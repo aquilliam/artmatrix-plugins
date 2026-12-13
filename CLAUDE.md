@@ -25,7 +25,10 @@ Plugins for a Pimoroni Art Matrix (128×128 LED panel, RP2350B, 8 MB PSRAM, Micr
 - Floats don't allocate on this build. Lists, tuples, dicts, closures, generators, f-strings and `color.rgb()` do.
 - Use `array("f", [0.0] * n)` for state, plain loops, and `@micropython.native` for hot math. Give physics a per-frame time budget (`time.ticks_us`) rather than a step count.
 - Antialiasing off: the diffuser blurs edges anyway.
-- `chaotic_triple` is the reference: ~13 ms a frame, 0 B a frame, live timings on its settings page.
+- Shapes drawn with antialiasing off snap to whole pixels, and that shows through the diffuser as jumpy motion. For things that move slowly, draw into `memoryview(screen)` from a `@micropython.viper` function at 1/16 px with soft edges (see `chaotic_triple.draw_stars`, or Pimoroni's `cells`). Pixels are `0xff000000 | b << 16 | g << 8 | r`.
+- Make the `memoryview(screen)` once and only remake it if `screen` changes: it allocates.
+- Overlapping glows add (clamped at 255): light adds, and so does the diffuser.
+- `chaotic_triple` is the reference: 0 B a frame, live timings on its settings page. Its physics takes one force pass per step, which also gives the step size.
 
 ## Working on the board directly (USB)
 
