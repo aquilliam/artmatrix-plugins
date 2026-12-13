@@ -2,7 +2,6 @@
   <fieldset>
     <legend>Motion</legend>
     <label>Seconds per year <input type="range" name="secs_per_year" min="1" max="50" step="0.5" value="{{ placeholder.cfg['secs_per_year'] }}"><output>{{ placeholder.cfg['secs_per_year'] }}</output></label>
-    <label>Trail length (s) <input type="range" name="trail" min="0" max="15" step="0.5" value="{{ placeholder.cfg['trail'] }}"><output>{{ placeholder.cfg['trail'] }}</output></label>
   </fieldset>
 
   <fieldset>
@@ -11,7 +10,6 @@
     <label>Second star mass <input type="range" name="m1" min="0.3" max="2" step="0.05" value="{{ placeholder.cfg['m1'] }}"><output>{{ placeholder.cfg['m1'] }}</output></label>
     <label>Third star mass <input type="range" name="m2" min="0.3" max="2" step="0.05" value="{{ placeholder.cfg['m2'] }}"><output>{{ placeholder.cfg['m2'] }}</output></label>
     <label>Star size <input type="range" name="size" min="0.4" max="2" step="0.05" value="{{ placeholder.cfg['size'] }}"><output>{{ placeholder.cfg['size'] }}</output></label>
-    <label><input type="checkbox" name="show_planet" {{ "checked" if placeholder.cfg['show_planet'] else "" }}>Show planet</label>
   </fieldset>
 </form>
 <p><small>{{ placeholder.stats }}</small></p>

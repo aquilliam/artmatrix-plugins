@@ -9,65 +9,55 @@ from plugin_config import plugin_config
 
 cfg = plugin_config("chaotic_triple", {
     "secs_per_year": 8.0,
-    "trail": 6.0,
     "m0": 1.25,
     "m1": 1.0,
     "m2": 0.8,
     "size": 1.0,
-    "show_planet": True,
 })
 SPEED = 1 / max(0.5, cfg["secs_per_year"])
-TRAIL = cfg["trail"]
 MASS = [cfg["m0"], cfg["m1"], cfg["m2"]]
 SIZE = cfg["size"]
-SHOW_PLANET = cfg["show_planet"]
 
 G = 4 * math.pi * math.pi
 EPS2 = 1e-4
 PHYS_US = 8000      # physics time per frame for the shown system
 VET_US = 3000       # per frame for the next one, checked in the background
 VET_YEARS = 25
-TRAIL_EVERY = 0.1   # seconds between trail points
-LEVELS = 16         # trail fade steps
 
 # Nothing below allocates per frame: a garbage collection sweeps 8 MB and takes ~70 ms
 M = MASS[0] + MASS[1] + MASS[2]
 GM = [G * m for m in MASS]
-GMS = [G * (MASS[i] + (MASS[j] if j < 3 else 0)) for i in range(3) for j in range(i + 1, 4)]
+# dt^2 = K2 * r^3, from dt = 0.02 * sqrt(r^3 / (G * (mi + mj)))
+K2 = [0.0004 / (G * (MASS[i] + (MASS[j] if j < 3 else 0))) for i in range(3) for j in range(i + 1, 4)]
 L = [m ** 4 for m in MASS]
 
 screen.antialias = image.OFF
 
 
 @micropython.native
-def kick(P, V, dt):
-    for i in range(4):
-        ix = 3 * i
-        px = P[ix]; py = P[ix + 1]; pz = P[ix + 2]
-        ax = 0.0; ay = 0.0; az = 0.0
-        for j in range(3):
-            if j == i:
-                continue
-            jx = 3 * j
-            dx = P[jx] - px; dy = P[jx + 1] - py; dz = P[jx + 2] - pz
-            r2 = dx * dx + dy * dy + dz * dz + EPS2
-            f = GM[j] * dt / (r2 * math.sqrt(r2))
-            ax += dx * f; ay += dy * f; az += dz * f
-        V[ix] += ax; V[ix + 1] += ay; V[ix + 2] += az
-
-
-@micropython.native
-def dt_for(P):
-    t = 0.002
+def accel(P, A):
+    """Fills A with accelerations at P and returns the timestep for P."""
+    for k in range(12):
+        A[k] = 0.0
+    t2 = 4e-6
     k = 0
     for i in range(3):
+        ix = 3 * i
         for j in range(i + 1, 4):
-            dx = P[3 * j] - P[3 * i]; dy = P[3 * j + 1] - P[3 * i + 1]; dz = P[3 * j + 2] - P[3 * i + 2]
-            r2 = dx * dx + dy * dy + dz * dz
-            c = 0.02 * math.sqrt(r2 * math.sqrt(r2) / GMS[k])
-            if c < t:
-                t = c
+            jx = 3 * j
+            dx = P[jx] - P[ix]; dy = P[jx + 1] - P[ix + 1]; dz = P[jx + 2] - P[ix + 2]
+            r2 = dx * dx + dy * dy + dz * dz + EPS2
+            r3 = r2 * math.sqrt(r2)
+            c = K2[k] * r3
+            if c < t2:
+                t2 = c
             k += 1
+            f = GM[i] / r3
+            A[jx] -= dx * f; A[jx + 1] -= dy * f; A[jx + 2] -= dz * f
+            if j < 3:
+                f = GM[j] / r3
+                A[ix] += dx * f; A[ix + 1] += dy * f; A[ix + 2] += dz * f
+    t = math.sqrt(t2)
     return t if t > 1e-6 else 1e-6
 
 
@@ -116,27 +106,29 @@ def build(ic):
         P[k] = ic[0][k]; V[k] = ic[1][k]
     P[9] = P[0] + 1; P[10] = P[1]; P[11] = P[2]
     V[9] = V[0]; V[10] = V[1] + math.sqrt(G * MASS[0]); V[11] = V[2]
-    return {"P": P, "V": V, "age": 0.0, "dark": 0.0, "ic": ic}
+    A = array("f", [0.0] * 12)
+    return {"P": P, "V": V, "A": A, "h": accel(P, A), "age": 0.0, "dark": 0.0, "ic": ic}
 
 
 @micropython.native
 def advance(s, yr, budget_us):
     """Steps s forward up to yr years, for at most budget_us. Returns True once the system has fallen apart."""
-    P = s["P"]; V = s["V"]
+    P = s["P"]; V = s["V"]; A = s["A"]; h = s["h"]
     age = s["age"]; a0 = age
     t0 = time.ticks_us()
     while yr > 0:
-        dt = dt_for(P)
-        if dt > yr:
-            dt = yr
-        kick(P, V, dt * 0.5)
+        dt = h if h < yr else yr
+        hd = dt * 0.5
         for k in range(12):
+            V[k] += A[k] * hd
             P[k] += V[k] * dt
-        kick(P, V, dt * 0.5)
+        h = accel(P, A)
+        for k in range(12):
+            V[k] += A[k] * hd
         yr -= dt; age += dt
         if time.ticks_diff(time.ticks_us(), t0) > budget_us:
             break
-    s["age"] = age
+    s["age"] = age; s["h"] = h
     F = 0.0
     for i in range(3):
         d = dist2(P, i, 3)
@@ -154,7 +146,7 @@ def advance(s, yr, budget_us):
     return False
 
 
-cols = [colour(m) for m in MASS] + [[115, 166, 255]]
+cols = [colour(m) for m in MASS]
 halo = [min(255, int(110 * l ** 0.3)) for l in L]
 
 
@@ -164,17 +156,9 @@ def brush(r, g, b, a=255):
     return screen.pen
 
 
-HALO_PENS = [[brush(c[0], c[1], c[2], a) for a in (halo[i] // 4, halo[i] // 2, 255)] for i, c in enumerate(cols[:3])]
-TRAIL_PENS = [[brush(c[0], c[1], c[2], 140 * (l + 1) // LEVELS) for l in range(LEVELS)] for c in cols]
-PLANET_PEN = brush(*cols[3])
+HALO_PENS = [[brush(c[0], c[1], c[2], a) for a in (halo[i] // 4, halo[i] // 2, 255)] for i, c in enumerate(cols)]
 BLACK = brush(0, 0, 0)
 RADII = [(5 + 7 * m) * SIZE for m in MASS]
-
-KEEP = max(2, int(TRAIL / TRAIL_EVERY))
-trail = [array("f", [0.0] * (2 * KEEP)) for _ in range(4)]
-trail_n = 0
-trail_head = 0
-trail_t = 0.0
 
 ic = None
 while ic is None:
@@ -193,7 +177,7 @@ gc.collect()
 
 
 def next_system():
-    global cur, ready, sc, fade_out, trail_n
+    global cur, ready, sc, fade_out
     ic = ready
     while ic is None:
         ic = random_ic()
@@ -201,13 +185,12 @@ def next_system():
     ready = None
     sc = 0.0
     fade_out = 0.0
-    trail_n = 0
     # the screen is black here, so the pause can't be seen
     gc.collect()
 
 
 def update():
-    global last, vet, ready, fade_out, sc, trail_t, trail_n, trail_head
+    global last, vet, ready, fade_out, sc
     global stats, frames, phys_total, draw_total, stats_since
     t0 = time.ticks_us()
     now = time.ticks_ms()
@@ -250,39 +233,12 @@ def update():
     screen.clear()
     screen.alpha = int(255 * fade)
 
-    if TRAIL > 0:
-        trail_t += dts
-        if trail_t >= TRAIL_EVERY:
-            trail_t = 0.0
-            for i in range(4):
-                trail[i][2 * trail_head] = P[3 * i]
-                trail[i][2 * trail_head + 1] = P[3 * i + 1]
-            trail_head = (trail_head + 1) % KEEP
-            if trail_n < KEEP:
-                trail_n += 1
-        n = trail_n
-        start = (trail_head - n) % KEEP
-        for i in range(4 if SHOW_PLANET else 3):
-            T = trail[i]; pens = TRAIL_PENS[i]
-            q = 2 * start
-            x0 = 64 + (T[q] - mx) * sc; y0 = 64 - (T[q + 1] - my) * sc
-            for k in range(1, n):
-                q = 2 * ((start + k) % KEEP)
-                x1 = 64 + (T[q] - mx) * sc; y1 = 64 - (T[q + 1] - my) * sc
-                screen.pen = pens[k * LEVELS // n]
-                screen.line(x0, y0, x1, y1)
-                x0 = x1; y0 = y1
-
     for i in range(3):
         x = 64 + (P[3 * i] - mx) * sc; y = 64 - (P[3 * i + 1] - my) * sc
         pens = HALO_PENS[i]; rc = RADII[i]
         screen.pen = pens[0]; screen.circle(x, y, rc * 2.4)
         screen.pen = pens[1]; screen.circle(x, y, rc * 1.6)
         screen.pen = pens[2]; screen.circle(x, y, rc)
-
-    if SHOW_PLANET:
-        screen.pen = PLANET_PEN
-        screen.circle(64 + (P[9] - mx) * sc, 64 - (P[10] - my) * sc, 1.5)
 
     t2 = time.ticks_us()
     frames += 1
