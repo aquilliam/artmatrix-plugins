@@ -31,8 +31,6 @@ GM = [G * m for m in MASS]
 K2 = [0.0004 / (G * (MASS[i] + (MASS[j] if j < 3 else 0))) for i in range(3) for j in range(i + 1, 4)]
 L = [m ** 4 for m in MASS]
 
-screen.antialias = image.OFF
-
 
 @micropython.native
 def accel(P, A):
@@ -150,15 +148,93 @@ cols = [colour(m) for m in MASS]
 halo = [min(255, int(110 * l ** 0.3)) for l in L]
 
 
-def brush(r, g, b, a=255):
-    # assigning a colour to screen.pen allocates a brush each time; a kept brush doesn't
-    screen.pen = color.rgb(r, g, b, a)
-    return screen.pen
-
-
-HALO_PENS = [[brush(c[0], c[1], c[2], a) for a in (halo[i] // 4, halo[i] // 2, 255)] for i, c in enumerate(cols)]
-BLACK = brush(0, 0, 0)
 RADII = [(5 + 7 * m) * SIZE for m in MASS]
+
+
+def edge(d, r):
+    # 1 inside r, 0 outside, smooth across a pixel
+    u = min(max(d - r + 0.5, 0), 1)
+    return 1 - u * u * (3 - 2 * u)
+
+
+# per star: x, y (16ths of a px), reach, reach squared, shift, r, g, b
+STARS = array("i", [0] * 24)
+# per star, brightness by squared distance >> shift: the core and two halos composited as before
+GLOW = bytearray(3 * 1024)
+for i in range(3):
+    rc = RADII[i]
+    reach = int((rc * 2.4 + 1) * 16)
+    shift = 0
+    while (reach * reach) >> shift >= 1024:
+        shift += 1
+    o = 8 * i
+    STARS[o + 2] = reach; STARS[o + 3] = reach * reach; STARS[o + 4] = shift
+    STARS[o + 5], STARS[o + 6], STARS[o + 7] = cols[i]
+    for k in range(1024):
+        d = math.sqrt((k << shift) + (1 << shift) / 2) / 16
+        v = 0.0
+        for r, a in ((rc * 2.4, halo[i] / 1020), (rc * 1.6, halo[i] / 510), (rc, 1)):
+            c = edge(d, r) * a
+            v = v * (1 - c) + c
+        GLOW[1024 * i + k] = int(255 * v + 0.5)
+
+
+# draws straight into the screen, at 1/16 px, so stars glide instead of stepping a pixel at a time
+@micropython.viper
+def draw_stars(pixels: ptr32, stars: ptr32, glow: ptr8, fade: int):  # noqa: F821
+    i = 0
+    while i < 16384:
+        pixels[i] = -16777216  # opaque black
+        i += 1
+    s = 0
+    while s < 3:
+        o = 8 * s
+        sx = int(stars[o]); sy = int(stars[o + 1])
+        reach = int(stars[o + 2]); reach2 = int(stars[o + 3]); shift = int(stars[o + 4])
+        cr = int(stars[o + 5]) * fade; cg = int(stars[o + 6]) * fade; cb = int(stars[o + 7]) * fade
+        g = 1024 * s
+        y = (sy - reach) >> 4
+        if y < 0:
+            y = 0
+        last_y = (sy + reach) >> 4
+        if last_y > 127:
+            last_y = 127
+        x0 = (sx - reach) >> 4
+        if x0 < 0:
+            x0 = 0
+        x1 = (sx + reach) >> 4
+        if x1 > 127:
+            x1 = 127
+        while y <= last_y:
+            down = (y << 4) + 8 - sy
+            room = reach2 - down * down
+            if room > 0:
+                row = y << 7
+                x = x0
+                while x <= x1:
+                    across = (x << 4) + 8 - sx
+                    d2 = down * down + across * across
+                    if d2 < reach2:
+                        k = int(glow[g + (d2 >> shift)])
+                        if k > 0:
+                            p = int(pixels[row + x])
+                            r = (p & 255) + ((cr * k) >> 16)
+                            gg = ((p >> 8) & 255) + ((cg * k) >> 16)
+                            b = ((p >> 16) & 255) + ((cb * k) >> 16)
+                            if r > 255:
+                                r = 255
+                            if gg > 255:
+                                gg = 255
+                            if b > 255:
+                                b = 255
+                            pixels[row + x] = -16777216 | (b << 16) | (gg << 8) | r
+                    x += 1
+            y += 1
+        s += 1
+
+
+scr = None
+buf = None
 
 ic = None
 while ic is None:
@@ -190,7 +266,7 @@ def next_system():
 
 
 def update():
-    global last, vet, ready, fade_out, sc
+    global last, vet, ready, fade_out, sc, scr, buf
     global stats, frames, phys_total, draw_total, stats_since
     t0 = time.ticks_us()
     now = time.ticks_ms()
@@ -228,17 +304,14 @@ def update():
     sc = 36 / R if sc == 0.0 else sc + (36 / R - sc) * (1 - math.exp(-dts * 0.3))
 
     t1 = time.ticks_us()
-    screen.alpha = 255
-    screen.pen = BLACK
-    screen.clear()
-    screen.alpha = int(255 * fade)
-
     for i in range(3):
-        x = 64 + (P[3 * i] - mx) * sc; y = 64 - (P[3 * i + 1] - my) * sc
-        pens = HALO_PENS[i]; rc = RADII[i]
-        screen.pen = pens[0]; screen.circle(x, y, rc * 2.4)
-        screen.pen = pens[1]; screen.circle(x, y, rc * 1.6)
-        screen.pen = pens[2]; screen.circle(x, y, rc)
+        STARS[8 * i] = int((64 + (P[3 * i] - mx) * sc) * 16)
+        STARS[8 * i + 1] = int((64 - (P[3 * i + 1] - my) * sc) * 16)
+    # a memoryview allocates, so make one only if the firmware swaps the screen
+    if screen is not scr:
+        scr = screen
+        buf = memoryview(screen)
+    draw_stars(buf, STARS, GLOW, int(256 * fade))
 
     t2 = time.ticks_us()
     frames += 1
