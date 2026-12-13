@@ -17,8 +17,10 @@ SAFE_FILE = SAFE + "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-"
 HEADERS = {"Accept": "application/vnd.github+json"}
 
 # shared with copies of this module that the settings page imports
-shared = getattr(builtins, "_repo_sync", None)
-if shared is None:
+# (builtins attributes set at runtime are found by name, not by getattr)
+try:
+    shared = _repo_sync  # noqa: F821
+except NameError:
     shared = builtins._repo_sync = {"status": "starting", "check_now": False, "task": None}
 
 
@@ -77,7 +79,8 @@ async def check(api, raw):
     want = {}
     for path, blob in blobs.items():
         parts = path.split("/")
-        if len(parts) > 1 and parts[0] in plugins and valid(parts[0], SAFE) and all(valid(p, SAFE_FILE) for p in parts):
+        if len(parts) > 1 and parts[0] in plugins and valid(parts[0], SAFE) and all(valid(p, SAFE_FILE) for p in parts) \
+                and "__pycache__" not in parts:
             want[path] = blob
 
     changed = [p for p in want if state["files"].get(p) != want[p]]
