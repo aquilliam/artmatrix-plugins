@@ -1,0 +1,7 @@
+{
+  "name": "Thermal Convection",
+  "description": "Heat rising through a fluid, from calm cells to turbulence",
+  "author": "aquilliam",
+  "category": "Visualisations",
+  "requires_internet": false
+}
