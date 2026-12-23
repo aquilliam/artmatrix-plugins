@@ -1,0 +1,7 @@
+{
+  "name": "Atlas",
+  "description": "A political map redrawn over centuries",
+  "author": "aquilliam",
+  "category": "Visualisations",
+  "requires_internet": false
+}
